@@ -1,0 +1,96 @@
+blueprint:
+  name: Someone Home
+  author: eric-schmieg
+  source_url: https://github.com/eric-schmieg/ha-blueprints/blob/main/automation/someone_home.yaml
+  description: >-
+    Set up once for the whole house. Keeps a single Toggle helper (input_boolean)
+    in sync with whether any selected person is currently home, with configurable
+    arrive and leave delays and automatic sync on Home Assistant startup.
+  domain: automation
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    someone_home_toggle:
+      name: Someone Home Toggle
+      description: Toggle helper (input_boolean) to turn ON when someone is home and OFF when everyone is away.
+      selector:
+        entity:
+          domain: input_boolean
+    persons:
+      name: People to Track
+      description: Select the residents who count toward Someone Home. Unselected persons (such as guests or test accounts) are ignored.
+      selector:
+        entity:
+          domain: person
+          multiple: true
+    arrive_delay:
+      name: Arrive Delay
+      description: How long at least one tracked person must be home before turning the toggle ON (helps filter brief GPS bounces).
+      default:
+        hours: 0
+        minutes: 0
+        seconds: 5
+      selector:
+        duration: {}
+    leave_delay:
+      name: Leave Delay
+      description: How long all tracked people must be away before turning the toggle OFF (helps filter GPS drift or brief reconnects).
+      default:
+        hours: 0
+        minutes: 5
+        seconds: 0
+      selector:
+        duration: {}
+
+mode: restart
+
+trigger_variables:
+  _tv_persons: !input persons
+
+variables:
+  toggle_ent: !input someone_home_toggle
+  persons_raw: !input persons
+  person_list: >-
+    {{ [persons_raw] if persons_raw is string else ((persons_raw | default([], true)) | list) }}
+  any_home: >-
+    {{ person_list | select('is_state', 'home') | list | count > 0 }}
+  any_known: >-
+    {{ person_list | map('states') | reject('in', ['unknown', 'unavailable']) | list | count > 0 }}
+
+triggers:
+  - trigger: template
+    id: arrived
+    value_template: >-
+      {% set plist = [_tv_persons] if _tv_persons is string else ((_tv_persons | default([], true)) | list) %}
+      {{ plist | select('is_state', 'home') | list | count > 0 }}
+    for: !input arrive_delay
+  - trigger: template
+    id: left
+    value_template: >-
+      {% set plist = [_tv_persons] if _tv_persons is string else ((_tv_persons | default([], true)) | list) %}
+      {% set any_home = plist | select('is_state', 'home') | list | count > 0 %}
+      {% set any_known = plist | map('states') | reject('in', ['unknown', 'unavailable']) | list | count > 0 %}
+      {{ (not any_home) and any_known }}
+    for: !input leave_delay
+  - trigger: homeassistant
+    id: startup
+    event: start
+
+actions:
+  - choose:
+      - alias: Turn Someone Home on
+        conditions:
+          - condition: template
+            value_template: "{{ any_home and not is_state(toggle_ent, 'on') }}"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input someone_home_toggle
+      - alias: Turn Someone Home off
+        conditions:
+          - condition: template
+            value_template: "{{ (not any_home) and any_known and not is_state(toggle_ent, 'off') }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input someone_home_toggle
