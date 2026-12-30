@@ -1,0 +1,118 @@
+# yaml-language-server: $schema=
+blueprint:
+  name: Zone Notification and Announcement
+  author: eric-schmieg
+  source_url: https://github.com/eric-schmieg/ha-blueprints/blob/main/automation/zone_notification.yaml
+  description: >-
+    Send a mobile notification and/or room announcement via a Master Notifier
+    script when a person or device enters or leaves a zone.
+  domain: automation
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    trigger_section:
+      name: 1. Zone Trigger
+      icon: mdi:map-marker-radius
+      description: Choose who to track, which zone to monitor, and whether to trigger on entering or leaving.
+      collapsed: false
+      input:
+        notify_entity:
+          name: Person or Device
+          description: The entity to track (e.g., `person.allison` or a `device_tracker`).
+          selector:
+            entity:
+              domain:
+                - person
+                - device_tracker
+        notify_zone:
+          name: Zone
+          description: The zone to monitor (e.g., `zone.home`).
+          selector:
+            entity:
+              domain: zone
+        notify_event:
+          name: Event Type
+          description: Should this trigger on entering or leaving?
+          default: leave
+          selector:
+            select:
+              options:
+                - label: Entering
+                  value: enter
+                - label: Leaving
+                  value: leave
+
+    notifier_section:
+      name: 2. Master Notifier
+      icon: mdi:bell-ring
+      description: Select your Master Notifier script and configure the notification and announcement details.
+      collapsed: false
+      input:
+        notifier_script:
+          name: Master Notifier Script
+          description: Select the script created from the Master Notifier blueprint.
+          selector:
+            entity:
+              domain: script
+        person_target:
+          name: Person Targets
+          description: One or more person entities to notify via Master Notifier `person_targets` (leave empty for room announcements only).
+          default: []
+          selector:
+            entity:
+              domain: person
+              multiple: true
+        notify_title:
+          name: Title
+          description: Notification title. You can use `{{ name }}`, `{{ zone }}`, and `{{ event }}`.
+          default: Home Assistant
+          selector:
+            text: {}
+        notify_message:
+          name: Message
+          description: The message to send. You can use `{{ name }}` for the entity name, `{{ zone }}` for the zone name, and `{{ event }}` for `enter`/`leave`.
+          default: "{{ name }} is {{ 'entering' if event == 'enter' else 'leaving' }} {{ zone }}"
+          selector:
+            text: {}
+        announce:
+          name: Announce via Room Speakers / Displays
+          description: Enable voice and room display announcements via Master Notifier.
+          default: true
+          selector:
+            boolean: {}
+        notification_tag:
+          name: Tag
+          description: Optional tag for replacing or clearing notifications on mobile devices.
+          default: zone_notification
+          selector:
+            text: {}
+
+mode: queued
+max: 10
+
+variables:
+  entity_id: !input notify_entity
+  zone_id: !input notify_zone
+  event: !input notify_event
+  name: "{{ state_attr(entity_id, 'friendly_name') | default(entity_id, true) }}"
+  zone: "{{ state_attr(zone_id, 'friendly_name') | default(zone_id, true) }}"
+  custom_title: !input notify_title
+  custom_message: !input notify_message
+
+triggers:
+  - trigger: zone
+    entity_id: !input notify_entity
+    zone: !input notify_zone
+    event: !input notify_event
+
+actions:
+  - action: script.turn_on
+    target:
+      entity_id: !input notifier_script
+    data:
+      variables:
+        title: "{{ custom_title }}"
+        message: "{{ custom_message }}"
+        person_targets: !input person_target
+        announce: !input announce
+        tag: !input notification_tag
